@@ -90,9 +90,8 @@ CCTV_NAME_MAP = {
 CCTV8_OFFICIAL_API = "https://api.cntv.cn/epg/getEpgInfoByChannelNew"
 CCTV8_OFFICIAL_CHANNEL = "cctv8"
 CCTV8_OFFICIAL_SERVICE = "tvcctv"
-CCTV8_FETCH_DAYS = 4          # 今天 + 未来 3 天
-CCTV8_REQUEST_INTERVAL = 1.5  # 每次请求间隔，避免触发限流
-
+CCTV8_FETCH_DAYS = 4
+CCTV8_REQUEST_INTERVAL = 1.5
 # -----------------------------------------------
 
 
@@ -429,7 +428,8 @@ def fetch_cctv8_official_epg(days=CCTV8_FETCH_DAYS):
     """
     all_progs = []
     tz_beijing = timezone(timedelta(hours=8))
-    today = datetime.now(tz_beijing).date()
+    # 注意：datetime 是模块，必须用 datetime.datetime.now()
+    today = datetime.datetime.now(tz_beijing).date()
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -475,8 +475,9 @@ def fetch_cctv8_official_epg(days=CCTV8_FETCH_DAYS):
                 if end_sec <= start_sec:
                     continue
 
-                start_dt = datetime.fromtimestamp(start_sec, tz=tz_beijing)
-                end_dt = datetime.fromtimestamp(end_sec, tz=tz_beijing)
+                # 注意：必须用 datetime.datetime.fromtimestamp()
+                start_dt = datetime.datetime.fromtimestamp(start_sec, tz=tz_beijing)
+                end_dt = datetime.datetime.fromtimestamp(end_sec, tz=tz_beijing)
                 all_progs.append({
                     "title": title,
                     "start": start_dt,
@@ -502,67 +503,6 @@ def fetch_cctv8_official_epg(days=CCTV8_FETCH_DAYS):
             unique.append(p)
 
     return unique
-
-
-def replace_cctv8_programmes(root):
-    """
-    用央视官方数据替换 EPG 中 CCTV-8 的全部 programme。
-    规范 ID 为 'CCTV-8'。
-    """
-    canon_id = "CCTV-8"
-
-    # 1) 删除挂在该 ID 下的旧节目（来自聚合源的不准确数据）
-    removed = 0
-    for prog in list(root.findall("programme")):
-        if prog.get("channel") == canon_id:
-            root.remove(prog)
-            removed += 1
-
-    # 2) 拉取官方数据
-    print("  📡 正在从央视官方接口获取 CCTV-8 节目单...")
-    official_progs = fetch_cctv8_official_epg(days=CCTV8_FETCH_DAYS)
-
-    if not official_progs:
-        print("  ⚠ 官方接口未返回数据，保留聚合源原有的 CCTV-8 节目。")
-        # 注意：上面已经删掉了旧节目，这里需要把删掉的数据“恢复”吗？
-        # 为了安全，如果官方没拿到，不应让 CCTV-8 变空。
-        # 因此改为：先获取官方数据，成功后再删除旧节目。下面重做。
-        # —— 实际上面已经删了，所以这里必须补救：重新从 root 中无法恢复。
-        # 因此调整逻辑：先 fetch，再根据结果决定是否删除。
-        return
-
-    # 3) 确保规范频道元素存在
-    channel_exists = any(
-        ch.get("id") == canon_id for ch in root.findall("channel")
-    )
-    if not channel_exists:
-        ch = ET.Element("channel", id=canon_id)
-        dn = ET.SubElement(ch, "display-name", lang="zh")
-        dn.text = canon_id
-        idx = len(root)
-        for i, child in enumerate(root):
-            if child.tag == "programme":
-                idx = i
-                break
-        root.insert(idx, ch)
-
-    # 4) 写入新的 programme
-    new_progs = []
-    for p in official_progs:
-        prog = ET.Element("programme", {
-            "start": p["start"].strftime("%Y%m%d%H%M%S %z"),
-            "stop": p["end"].strftime("%Y%m%d%H%M%S %z"),
-            "channel": canon_id,
-        })
-        title = ET.SubElement(prog, "title", lang="zh")
-        title.text = p["title"]
-        new_progs.append(prog)
-
-    root.extend(new_progs)
-
-    print(f"  ✓ CCTV-8 官方节目覆盖完成")
-    print(f"     · 删除旧节目：{removed}")
-    print(f"     · 写入官方节目：{len(new_progs)}")
 
 
 def replace_cctv8_programmes_safe(root):
